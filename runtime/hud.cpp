@@ -242,6 +242,11 @@ bool kbRect(int& x, int& y, int& w, int& h)
 }
 void reserves(int sw, int sh, int& left, int& right)
 {
+#ifdef RA3_LINUX
+	// desktop host: no on-screen hotkey columns, the game picture uses the whole window like on Windows
+	(void)sw; (void)sh; left = right = 0;
+	return;
+#endif
 	std::lock_guard<std::mutex> g(mu);
 	if (btns.empty()) load();
 	if (rt::config.wideScreen) { left = right = 0; (void)sw; return; }   // wide: the picture fills the screen, buttons on top

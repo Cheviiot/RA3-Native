@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "gfx.h"
+#include "hud.h"
 #include "input.h"
 #include "launch.h"
 #include "rt.h"
@@ -272,6 +273,69 @@ int androidKeyOf(SDL_Scancode sc)
 
 bool gWindowClosed = false;
 
+// The game creates a fresh profile with Resolution = 800 600 (4:3). On the first Linux start of such a profile
+// (no marker yet) set it once to the window's drawable size, so the picture uses the whole screen like the PC
+// game at the desktop resolution. Later changes made in the game's own Options are never touched (the marker
+// records that the profile has been migrated; explicit resolutions copied from a Windows profile are kept too).
+std::string lowerStr(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
+
+void migrateProfileResolution(const std::string& dataRoot, int w, int h)
+{
+	if (w < 640 || h < 360) return;
+	const std::string root = dataRoot + "/users/player/documents/red alert 3/profiles";
+	DIR* d = opendir(root.c_str());
+	if (!d) return;
+	while (auto* e = readdir(d))
+	{
+		if (e->d_name[0] == '.') continue;
+		const std::string dir = root + "/" + e->d_name;
+		const std::string opt = dir + "/Options.ini";
+		const std::string marker = dir + "/.ra3linux_display";
+		if (!isDir(dir) || !exists(opt) || exists(marker)) continue;
+		std::ifstream in(opt, std::ios::binary);
+		if (!in) continue;
+		std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		in.close();
+		std::string out;
+		size_t pos = 0;
+		int curW = 0, curH = 0;
+		bool changed = false;
+		while (pos < text.size())
+		{
+			size_t eol = text.find('\n', pos);
+			std::string full = text.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+			pos = eol == std::string::npos ? text.size() : eol + 1;
+			bool cr = !full.empty() && full.back() == '\r';
+			std::string line = cr ? full.substr(0, full.size() - 1) : full;
+			char key[64] = {};
+			int rw = 0, rh = 0;
+			if (sscanf(line.c_str(), " %63[A-Za-z] = %d %d", key, &rw, &rh) == 3 && lowerStr(key) == "resolution" && rw > 0 && rh > 0)
+			{
+				curW = rw; curH = rh;
+				if (rw == 800 && rh == 600)
+				{
+					line = "Resolution = " + std::to_string(w) + " " + std::to_string(h);
+					changed = true;
+				}
+			}
+			out += line;
+			if (cr) out += '\r';
+			if (eol != std::string::npos) out += '\n';
+		}
+		if (curW == 0) continue;   // no Resolution line: not an Options.ini we understand
+		if (changed)
+		{
+			std::ofstream o(opt, std::ios::binary | std::ios::trunc);
+			if (o) o.write(out.data(), (std::streamsize)out.size());
+			rt::log("display: profile %s: Resolution %d %d -> %d %d", e->d_name, curW, curH, w, h);
+		}
+		else rt::log("display: profile %s: keeping Resolution %d %d", e->d_name, curW, curH);
+		std::ofstream m(marker, std::ios::binary | std::ios::trunc);
+		if (m) m << w << " " << h << "\n";
+	}
+	closedir(d);
+}
+
 void updateSizes(SDL_Window* win)
 {
 	int dw = 0, dh = 0, ww = 0, wh = 0;
@@ -417,15 +481,26 @@ int main(int argc, char** argv)
 	SDL_RaiseWindow(win);
 	SDL_SetWindowInputFocus(win);   // X11/Wayland without a window manager: the first click should not be eaten by focus
 	gfx::setWindow(win);
+	// Let the compositor settle the window (a kiosk shell may resize it to the screen right after mapping; a normal
+	// desktop keeps the requested size) before choosing the game's resolution.
+	updateSizes(win);
+	for (int i = 0; i < 25; i++)
+	{
+		SDL_Event ev;
+		while (SDL_PollEvent(&ev)) handleEvent(win, ev);
+		SDL_Delay(10);
+	}
 	int dw = 0, dh = 0, ww = 0, wh = 0;
 	SDL_GL_GetDrawableSize(win, &dw, &dh);
 	SDL_GetWindowSize(win, &ww, &wh);
 	rt::log("window: %dx%d (drawable %dx%d), video driver %s", ww, wh, dw, dh, SDL_GetCurrentVideoDriver());
 	updateSizes(win);
+	migrateProfileResolution(o.dataRoot, dw, dh);
 
 	input::setOption("touch_mode", "0");
 	input::setOption("hide_buttons", "1");
 	input::setOption("button_haptics", "0");
+	hud::setHidden(true);   // no touch hotkey buttons on the desktop at all
 	input::logOptions();
 
 	rt::spawnHostThread([gameFile] {
