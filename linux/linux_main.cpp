@@ -540,6 +540,14 @@ int main(int argc, char** argv)
 	input::setOption("button_haptics", "0");
 	hud::setHidden(true);   // no touch hotkey buttons on the desktop at all
 	input::logOptions();
+	// One cursor only: the game's own cursor is drawn by the runtime (the original .ani/.cur assets); hide the
+	// desktop's hardware cursor and seed the game cursor position from the real pointer.
+	SDL_ShowCursor(SDL_DISABLE);
+	{
+		int mx = 0, my = 0;
+		Uint32 mstate = SDL_GetMouseState(&mx, &my);
+		input::onMouse(2 /* MOVE */, (float)mx, (float)my, mapButtons(mstate), 0.f);
+	}
 
 	rt::spawnHostThread([gameFile] {
 		int code = rt::launch(gameFile);

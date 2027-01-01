@@ -882,7 +882,12 @@ bool cursor(float& x, float& y, bool& pressed, float& size)
 	std::lock_guard<std::mutex> g(mu);
 	if (!cursorShown) return false;
 	cursorHome();
-	x = cSX; y = cSY; pressed = lDown || rDown || mDown; size = std::max(1.f, scrH / 540.f);   // 2x at 1080 lines (a PC cursor is 32 pixels)
+	x = cSX; y = cSY; pressed = lDown || rDown || mDown;
+#ifdef RA3_LINUX
+	size = 1.f;   // desktop: the game's own 32x32 cursor at 1:1, as on Windows (not enlarged for a phone screen)
+#else
+	size = std::max(1.f, scrH / 540.f);   // 2x at 1080 lines (a PC cursor is 32 pixels)
+#endif
 	return true;
 }
 
