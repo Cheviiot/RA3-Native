@@ -16,10 +16,13 @@ lifted-код в репозиторий не входят.
 - 30 fps (игровой лимитер), ~264 draw call в бою;
 - мышь и клавиатура (SDL2 → `input::onMouse/onKey`), ввод имени профиля, клики по меню и кнопкам;
 - профили, настройки, сохранения, моды и карты — в `--data` (XDG-каталог), установленная игра не изменяется;
-- **экран как на PC, не «под телефон»**: разрешение профиля один раз поднимается с дефолтных 800×600 до
-  размера окна/экрана (дальше — как в оригинале, через игровые Options), телефонные колонки кнопок не
-  резервируются (`hud::reserves` на Linux = 0), HUD оригинального размера, картинка 1:1 без полей на
-  совпадающем формате (проверено 1280×800, 16:10: меню, скирмиш, бой).
+- **экран как на PC, не «под телефон»**: по умолчанию — полноэкранный borderless-режим на родном разрешении
+  рабочего стола (как fullscreen в оригинале), `--windowed --size WxH` — окно, `F11`/`Alt+Enter` переключают
+  полноэкранный режим на лету; разрешение профиля один раз поднимается с дефолтных 800×600 до нативного
+  разрешения дисплея (маркер `.ra3linux_display` v2; дальше — как в оригинале, через игровые Options);
+  телефонные колонки кнопок не резервируются (`hud::reserves` на Linux = 0), HUD оригинального размера,
+  масштабирование по умолчанию — обычный bilinear-блит (без SGSR/FSR и fast shaders), поэтому в fullscreen
+  картинка 1:1, как на PC (проверено 1280×800 и 2560×1600).
 
 Ограничения:
 
@@ -55,7 +58,8 @@ python3 linux/dev.py run -- --game "/path/to/Command and Conquer Red Alert 3" --
 
 Полезные флаги `ra3native113`: `--game PATH` (папка игры или `.game`), `--data DIR`
 (по умолчанию `~/.local/share/ra3-native-linux`), `--language english|russian`, `--mod NAME`,
-`--size WxH`, `--fullscreen`, `--fps60`, `--cutscenes`, `--log FILE`, `--config FILE`.
+`--windowed` / `--size WxH` (по умолчанию полноэкранный режим на родном разрешении), `--fullscreen`,
+`--fps60`, `--cutscenes`, `--log FILE`, `--config FILE`. `F11` и `Alt+Enter` переключают полноэкранный режим.
 `config.ini` (`~/.config/ra3-native-linux/config.ini`) понимает те же ключи: `game`, `data`, `language`,
 `mod`, `cutscenes`, `fps60`, `fullscreen`, `width`/`height`/`size`, `log`.
 
@@ -92,6 +96,8 @@ python3 linux/dev.py run -- --game "/path/to/Command and Conquer Red Alert 3" --
 - `runtime/d3d9_gl.cpp`, `runtime/glrec.cpp` — условие сборки `__ANDROID__ || RA3_LINUX`; `yield` → `pause` на x86.
 - `runtime/rt.cpp` — для Linux `Mods`/`Maps` в `dataRoot`, чтобы не писать в установленную игру.
 - `runtime/hud.cpp` — на Linux `reserves()` возвращает 0: телефонные колонки кнопок не отнимают место у кадра.
+- `linux/linux_main.cpp` — полноэкранный режим по умолчанию, нативное разрешение дисплея (v2-маркер миграции
+  профиля), `F11`/`Alt+Enter`, bilinear-блит по умолчанию (`upscaler=0`, `fastShaders=false`).
 - `linux/CMakeLists.txt`, `linux/dev.py` — сборка и кэш.
 
 ## Лицензия

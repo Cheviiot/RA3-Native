@@ -116,7 +116,7 @@ struct Options
 	std::string mod;
 	std::string logFile;
 	int width = 1280, height = 720;
-	bool fullscreen = false;
+	bool fullscreen = true;    // like the original PC game: fullscreen at the desktop resolution (override: --windowed)
 	bool fps60 = false;
 	bool cutscenes = false;   // intro/cutscene VP6 playback does not reach the screen yet; off by default (same as Android's default setup)
 	bool haveWidth = false, haveHeight = false;
@@ -160,8 +160,9 @@ void usage(const char* argv0)
 		"  --config FILE      config file (default ~/.config/ra3-native-linux/config.ini)\n"
 		"  --language LANG    language of the SkuDef (default english; e.g. russian)\n"
 		"  --mod NAME         mod .skudef in <game>/Mods to start\n"
-		"  --size WxH         window size (default 1280x720)\n"
-		"  --fullscreen       borderless fullscreen desktop\n"
+		"  --windowed         run in a window (default: fullscreen at the desktop resolution)\n"
+		"  --size WxH         windowed size (default 1280x720; use with --windowed)\n"
+		"  --fullscreen       borderless fullscreen desktop (default)\n"
 		"  --fps60            experimental 60 fps cap (same as ra3_fps60 on Android)\n"
 		"  --cutscenes        play intro/cutscene movies (experimental: currently black)\n"
 		"  --log FILE         log file (default <data>/logs/ra3_native.log)\n",
@@ -186,6 +187,7 @@ bool parseArgs(int argc, char** argv, Options& o)
 		else if (a == "--log") { const char* v = need("--log"); if (!v) return false; o.logFile = v; }
 		else if (a == "--size") { const char* v = need("--size"); if (!v) return false; int w = 0, h = 0; if (sscanf(v, "%dx%d", &w, &h) != 2 || w <= 0 || h <= 0) { fprintf(stderr, "bad --size\n"); return false; } o.width = w; o.height = h; o.haveWidth = o.haveHeight = true; }
 		else if (a == "--fullscreen") o.fullscreen = true;
+		else if (a == "--windowed") o.fullscreen = false;
 		else if (a == "--fps60") o.fps60 = true;
 		else if (a == "--cutscenes") o.cutscenes = true;
 		else if (a == "--no-cutscenes") o.cutscenes = false;
@@ -273,12 +275,12 @@ int androidKeyOf(SDL_Scancode sc)
 
 bool gWindowClosed = false;
 
-// The game creates a fresh profile with Resolution = 800 600 (4:3). On the first Linux start of such a profile
-// (no marker yet) set it once to the window's drawable size, so the picture uses the whole screen like the PC
-// game at the desktop resolution. Later changes made in the game's own Options are never touched (the marker
-// records that the profile has been migrated; explicit resolutions copied from a Windows profile are kept too).
-std::string lowerStr(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
-
+// The game creates a fresh profile with Resolution = 800 600 (4:3). The Linux host runs fullscreen at the
+// desktop resolution by default (like the original PC game); on the first start of a profile set its Resolution
+// once to that native desktop size so the picture is 1:1 with the screen and never upscaled from a small back buffer.
+// Marker format: "v2 W H". Old markers from the previous host version (two bare numbers) are migrated once.
+// Explicit resolutions copied from a Windows profile (not 800x600, no old marker) are kept; after the v2 marker
+// is written, changes made in the game's own Options are never touched.
 void migrateProfileResolution(const std::string& dataRoot, int w, int h)
 {
 	if (w < 640 || h < 360) return;
@@ -291,7 +293,18 @@ void migrateProfileResolution(const std::string& dataRoot, int w, int h)
 		const std::string dir = root + "/" + e->d_name;
 		const std::string opt = dir + "/Options.ini";
 		const std::string marker = dir + "/.ra3linux_display";
-		if (!isDir(dir) || !exists(opt) || exists(marker)) continue;
+		if (!isDir(dir) || !exists(opt)) continue;
+		bool v2 = false, oldMarker = false;
+		if (exists(marker))
+		{
+			std::string mtext;
+			std::ifstream mf(marker, std::ios::binary);
+			std::getline(mf, mtext);
+			if (!mtext.empty() && mtext.back() == '\r') mtext.pop_back();
+			v2 = mtext.rfind("v2 ", 0) == 0;
+			oldMarker = !v2;
+		}
+		if (v2) continue;
 		std::ifstream in(opt, std::ios::binary);
 		if (!in) continue;
 		std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -309,10 +322,11 @@ void migrateProfileResolution(const std::string& dataRoot, int w, int h)
 			std::string line = cr ? full.substr(0, full.size() - 1) : full;
 			char key[64] = {};
 			int rw = 0, rh = 0;
-			if (sscanf(line.c_str(), " %63[A-Za-z] = %d %d", key, &rw, &rh) == 3 && lowerStr(key) == "resolution" && rw > 0 && rh > 0)
+			if (sscanf(line.c_str(), " %63[A-Za-z] = %d %d", key, &rw, &rh) == 3 && lower(key) == "resolution" && rw > 0 && rh > 0)
 			{
 				curW = rw; curH = rh;
-				if (rw == 800 && rh == 600)
+				bool autoSet = oldMarker || (rw == 800 && rh == 600);
+				if (autoSet && (rw != w || rh != h))
 				{
 					line = "Resolution = " + std::to_string(w) + " " + std::to_string(h);
 					changed = true;
@@ -322,16 +336,16 @@ void migrateProfileResolution(const std::string& dataRoot, int w, int h)
 			if (cr) out += '\r';
 			if (eol != std::string::npos) out += '\n';
 		}
-		if (curW == 0) continue;   // no Resolution line: not an Options.ini we understand
+		if (curW == 0) continue;
 		if (changed)
 		{
 			std::ofstream o(opt, std::ios::binary | std::ios::trunc);
 			if (o) o.write(out.data(), (std::streamsize)out.size());
-			rt::log("display: profile %s: Resolution %d %d -> %d %d", e->d_name, curW, curH, w, h);
+			rt::log("display: profile %s: Resolution %d %d -> %d %d (native desktop)", e->d_name, curW, curH, w, h);
 		}
-		else rt::log("display: profile %s: keeping Resolution %d %d", e->d_name, curW, curH);
+		else rt::log("display: profile %s: keeping Resolution %d %d (native desktop %dx%d)", e->d_name, curW, curH, w, h);
 		std::ofstream m(marker, std::ios::binary | std::ios::trunc);
-		if (m) m << w << " " << h << "\n";
+		if (m) m << "v2 " << w << " " << h << "\n";
 	}
 	closedir(d);
 }
@@ -345,6 +359,13 @@ void updateSizes(SDL_Window* win)
 	gfx::resize(dw, dh);
 	input::setEventSpace(ww, wh);
 	input::setScreen(dw, dh);
+}
+
+void toggleFullscreen(SDL_Window* win)
+{
+	bool fs = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
+	SDL_SetWindowFullscreen(win, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+	rt::log("display: fullscreen %s", fs ? "off" : "on (desktop)");
 }
 
 void handleEvent(SDL_Window* win, SDL_Event& ev)
@@ -383,6 +404,12 @@ void handleEvent(SDL_Window* win, SDL_Event& ev)
 	case SDL_KEYDOWN:
 	case SDL_KEYUP:
 	{
+		// F11 / Alt+Enter: fullscreen toggle (the desktop original fullscreen is borderless at the desktop size)
+		if (ev.key.keysym.sym == SDLK_F11 || (ev.key.keysym.sym == SDLK_RETURN && (ev.key.keysym.mod & KMOD_ALT)))
+		{
+			if (ev.type == SDL_KEYDOWN && ev.key.repeat == 0) toggleFullscreen(win);
+			break;
+		}
 		int k = androidKeyOf(ev.key.keysym.scancode);
 		if (!k) break;
 		bool down = ev.type == SDL_KEYDOWN;
@@ -449,6 +476,11 @@ int main(int argc, char** argv)
 	rt::config.renderer = "opengl";
 	rt::config.rendererSet = true;
 	rt::config.framePacing = false;   // no compositor timestamps here; the game's own limiter paces frames
+	rt::config.upscaler = 0;          // plain blit by default: original picture quality (SGSR/FSR are opt-in modern options)
+	rt::config.fastShaders = false;   // full highp shaders, like the PC game
+	rt::config.fxaa = false;
+	rt::config.renderScale = 0;       // render at the display resolution
+	rt::config.wideScreen = false;
 	rt::gFps60 = o.fps60;
 
 	rt::log("RA3 Native Linux: game file %s", gameFile.c_str());
@@ -494,8 +526,14 @@ int main(int argc, char** argv)
 	SDL_GL_GetDrawableSize(win, &dw, &dh);
 	SDL_GetWindowSize(win, &ww, &wh);
 	rt::log("window: %dx%d (drawable %dx%d), video driver %s", ww, wh, dw, dh, SDL_GetCurrentVideoDriver());
+	// The game should render at the desktop's native resolution (1:1 in fullscreen, downscaled in a window).
+	int targetW = dw, targetH = dh;
+	SDL_DisplayMode dm{};
+	int disp = SDL_GetWindowDisplayIndex(win);
+	if (disp >= 0 && SDL_GetDesktopDisplayMode(disp, &dm) == 0 && dm.w > 0 && dm.h > 0) { targetW = dm.w; targetH = dm.h; }
+	rt::log("display: desktop %dx%d, drawable %dx%d", targetW, targetH, dw, dh);
 	updateSizes(win);
-	migrateProfileResolution(o.dataRoot, dw, dh);
+	migrateProfileResolution(o.dataRoot, targetW, targetH);
 
 	input::setOption("touch_mode", "0");
 	input::setOption("hide_buttons", "1");
