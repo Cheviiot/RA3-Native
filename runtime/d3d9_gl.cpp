@@ -17,7 +17,7 @@
 #include "d3d9.h"
 #include "etc2.h"
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(RA3_LINUX)
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <unistd.h>

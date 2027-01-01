@@ -1,12 +1,12 @@
-// OpenGL ES / EGL layer shared by the Android shell (console overlay) and the Direct3D 9 translation.
+// OpenGL ES / EGL layer shared by the platform shell (console overlay) and the Direct3D 9 translation.
 // One EGL context exists; the thread that owns it (initially the platform thread, later the game's render thread)
-// is the only one allowed to issue GL calls. On non-Android builds everything is a stub.
+// is the only one allowed to issue GL calls. On builds without a window system everything is a stub.
 #pragma once
 #include <cstdint>
 
 namespace gfx
 {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(RA3_LINUX)
 void setWindow(void* aNativeWindow);        // platform thread: window created (non-null) or destroyed (null)
 bool ready();                               // a window surface exists
 int width();
@@ -34,6 +34,9 @@ int64_t takePresentTime(uint64_t id, int64_t done);   // the swap side: when to 
 void notePresented(uint64_t id, int64_t actual, int64_t earliest);   // the screen showed frame `id`; earliest 0: unknown
 void noteAcquire(int64_t ns);           // how long the frame waited for a free screen image (logged)
 void noteRefresh(int64_t ns);           // one refresh of the screen (ns)
+#ifdef RA3_LINUX
+void resize(int w, int h);              // drawable size changed (platform thread)
+#endif
 #else
 inline void setWindow(void*) {}
 inline bool ready() { return false; }

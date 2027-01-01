@@ -1,5 +1,5 @@
 // GL command recorder: queue and render thread (see glrec.h).
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(RA3_LINUX)
 #include "glrec.h"
 #include "rt.h"
 #include <chrono>
@@ -125,7 +125,13 @@ void renderLoop()
 			for (int i = 0; nSubmitted.load(std::memory_order_acquire) == executedSeen; i++)
 			{
 				if ((i & 63) == 63 && nowUs() - t0 > 50) break;
+#if defined(__aarch64__)
 				__asm__ __volatile__("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+				__builtin_ia32_pause();
+#else
+				std::this_thread::yield();
+#endif
 			}
 		}
 		{

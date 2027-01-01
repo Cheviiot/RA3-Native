@@ -1,7 +1,11 @@
-// DSOUND.dll (ordinal imports): a software DirectSound. The game's buffers live in guest memory, a mixer thread feeds an AAudio stream.
+// DSOUND.dll (ordinal imports): a software DirectSound. The game's buffers live in guest memory, a mixer feeds an AAudio stream
+// (Android) or an SDL audio device (Linux).
 // Implemented: IDirectSound / IDirectSoundBuffer(8) with Lock/Unlock/Play/Stop/position/volume/pan/frequency; notifications are not (yet).
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
 #include <aaudio/AAudio.h>
+#elif defined(RA3_LINUX)
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
 #endif
 
 #include <algorithm>
@@ -52,16 +56,17 @@ int outRate = 48000;
 #ifdef __ANDROID__
 AAudioStream* stream = nullptr;
 AAudioStream* streamRef() { return stream; }
+#elif defined(RA3_LINUX)
+SDL_AudioDeviceID audioDev = 0;
 #endif
 
 Obj* find(uint32_t a) { std::lock_guard<std::mutex> l(mu); auto it = objs.find(a); return it == objs.end() ? nullptr : it->second; }
 
 float gainOf(int mb) { return mb <= -10000 ? 0.f : powf(10.f, mb / 2000.f); }
 
-#ifdef __ANDROID__
-aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* audio, int32_t frames)
+#if defined(__ANDROID__) || defined(RA3_LINUX)
+void mixFrames(int16_t* out, int frames)
 {
-	int16_t* out = (int16_t*)audio;
 	static std::vector<float> acc;
 	acc.assign((size_t)frames * 2, 0.f);
 	{
@@ -102,6 +107,13 @@ aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* audio, int32_t
 		}
 	}
 	for (int i = 0; i < frames * 2; i++) out[i] = (int16_t)std::max(-32768.f, std::min(32767.f, acc[i] * 32767.f));
+}
+#endif
+
+#ifdef __ANDROID__
+aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* audio, int32_t frames)
+{
+	mixFrames((int16_t*)audio, frames);
 	return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -123,6 +135,31 @@ void startAudio()
 	outRate = AAudioStream_getSampleRate(stream);
 	r = AAudioStream_requestStart(stream);
 	log("dsound: AAudio stream %d Hz, start %s", outRate, r == AAUDIO_OK ? "ok" : AAudio_convertResultToText(r));
+}
+
+#elif defined(RA3_LINUX)
+void sdlAudioCb(void*, Uint8* stream, int len)
+{
+	mixFrames((int16_t*)stream, len / 4);   // 2 channels, 16-bit
+}
+
+void startAudio()
+{
+	static bool tried = false;
+	if (tried) return;
+	tried = true;
+	SDL_AudioSpec want{};
+	want.freq = 48000;
+	want.format = AUDIO_S16SYS;
+	want.channels = 2;
+	want.samples = 1024;
+	want.callback = sdlAudioCb;
+	SDL_AudioSpec have{};
+	audioDev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+	if (!audioDev) { log("dsound: SDL audio open failed: %s", SDL_GetError()); return; }
+	outRate = have.freq;
+	SDL_PauseAudioDevice(audioDev, 0);
+	log("dsound: SDL audio %d Hz, %d ch", have.freq, have.channels);
 }
 
 #else
@@ -364,6 +401,8 @@ IMP_ID("XINPUT1_3.dll", "#2", XInputGetState, 8) { SET(1167); }
 
 #ifdef __ANDROID__
 namespace rt { void audioPause(bool p) { if (AAudioStream* stream = streamRef()) { aaudio_result_t r = p ? AAudioStream_requestPause(stream) : AAudioStream_requestStart(stream); log("dsound: stream %s: %s", p ? "paused" : "resumed", AAudio_convertResultToText(r)); } } }
+#elif defined(RA3_LINUX)
+namespace rt { void audioPause(bool p) { if (audioDev) SDL_PauseAudioDevice(audioDev, p ? 1 : 0); } }
 #else
 namespace rt { void audioPause(bool) {} }
 #endif

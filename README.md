@@ -20,6 +20,8 @@
 
 > [!IMPORTANT]
 > **No game files are included.** This project contains only tools and a runtime. You need your own legally obtained copy of Red Alert 3: the retail / EA app game (patch 1.12) or the Steam release (1.13).
+>
+> **Linux (experimental):** this fork also has a native Linux host (SDL2 + OpenGL ES 3). See [linux/README.md](linux/README.md) — `python3 linux/dev.py setup`, `lift`, `build`, `run`.
 
 ---
 

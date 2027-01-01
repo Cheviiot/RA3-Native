@@ -416,10 +416,18 @@ std::string hostPath(const std::string& win)
 	if (lp == lib || lp.rfind(lib + "/", 0) == 0) return resolveCI(config.gameRoot, p.size() > lib.size() + 1 ? p.substr(lib.size() + 1) : "");
 	// mods: Documents\Red Alert 3\Mods is the Mods folder of the game folder (copied there by the player)
 	static const std::string mods = "users/player/documents/red alert 3/mods";
+#ifdef RA3_LINUX
+	// Linux: keep the installed game folder untouched; mods and maps live in the writable data root
+	if (lp == mods || lp.rfind(mods + "/", 0) == 0) return resolveCI(config.dataRoot, "mods" + p.substr(mods.size()));
+	// the player's own maps, likewise: Documents\Red Alert 3\Maps is the Maps folder of the game folder
+	static const std::string maps = "users/player/documents/red alert 3/maps";
+	if (lp == maps || lp.rfind(maps + "/", 0) == 0) return resolveCI(config.dataRoot, "maps" + p.substr(maps.size()));
+#else
 	if (lp == mods || lp.rfind(mods + "/", 0) == 0) return resolveCI(config.gameRoot, "Mods" + p.substr(mods.size()));
 	// the player's own maps, likewise: Documents\Red Alert 3\Maps is the Maps folder of the game folder
 	static const std::string maps = "users/player/documents/red alert 3/maps";
 	if (lp == maps || lp.rfind(maps + "/", 0) == 0) return resolveCI(config.gameRoot, "Maps" + p.substr(maps.size()));
+#endif
 	return resolveCI(config.dataRoot, p);
 }
 }
